@@ -3234,8 +3234,9 @@ async function loadSettingsIntoForm() {
 // one is shown, and the chat pane is visible only when no view is. Views can
 // never disagree about who owns the cell.
 const WORKSPACE_VIEW_IDS = ['settings-view', 'brief-view', 'approvals-view',
-                            'audit-view', 'obligations-view'];
+                            'audit-view', 'obligations-view', 'routing-view'];
 let _activeWorkspaceView = null;
+let sovereignUI = null;
 
 // v6.9.5: unsaved settings edits are the one thing navigation may not
 // silently discard. Set by any input/change inside the settings form,
@@ -3260,6 +3261,7 @@ function _showWorkspaceView(id) {
   }
   if (main) main.classList.toggle('hidden', id !== null);
   _activeWorkspaceView = id;
+  sovereignUI?.workspaceChanged(id);
   _railMarkCurrent(id);
   // One Escape handler for all four views — no per-view listener can leak
   // and close a view that is no longer the one on screen.
@@ -3274,6 +3276,7 @@ function _railMarkCurrent(viewId) {
   const byView = {
     'approvals-view': 'rail-approvals-btn', 'obligations-view': 'rail-obligations-btn',
     'brief-view': 'rail-brief-btn', 'audit-view': 'rail-audit-btn', 'settings-view': 'rail-settings-btn',
+    'routing-view': 'rail-routing-btn',
   };
   const current = viewId ? byView[viewId] : 'rail-operations-btn';
   ['rail-operations-btn', ...Object.values(byView)].forEach((btnId) => {
@@ -4738,7 +4741,8 @@ function _opUpdateSendEnabled() {
   if (!OPERATOR.runBtn) return;
   const hasText = !!(OPERATOR.command && OPERATOR.command.value.trim());
   const locked = !!(OPERATOR.command && OPERATOR.command.disabled);
-  OPERATOR.runBtn.disabled = !!operatorState.running || !hasText || locked;
+  const running = sovereignUI?.active ? sovereignUI.busy : operatorState.running;
+  OPERATOR.runBtn.disabled = !!running || !hasText || locked;
 }
 
 // v2.7: composer state is scoped to its chat. Reset on every navigation
@@ -4754,6 +4758,7 @@ function _opResetComposer() {
   }
   _cmdHistoryIdx = -1;
   _cmdHistoryDraft = '';
+  sovereignUI?.resetComposer();
   _opUpdateSendEnabled();
 }
 
@@ -4781,7 +4786,7 @@ function _opSetAnswerMode(mode) {
       chip.classList.add('hidden');
     }
   }
-  if (OPERATOR.command) {
+  if (OPERATOR.command && !sovereignUI?.active) {
     OPERATOR.command.disabled = lock;
     // v6.7: the composer NEVER carries the question text — not as a value
     // and not as a question-length placeholder that reads as prefilled
@@ -5654,6 +5659,7 @@ function _opRunStarting() {
 }
 
 async function _opMicToggle() {
+  if (sovereignUI?.active) return;
   const btn = document.getElementById('operator-mic-btn');
   if (!btn) return;
   if (_opMicActive()) {
@@ -5986,6 +5992,7 @@ function _opHandleEvent(evt) {
 
 async function _opSubmit(e) {
   if (e && e.preventDefault) e.preventDefault();
+  if (sovereignUI?.active) return sovereignUI.submit();
   // A run is in flight: don't dispatch, but never swallow silently — the
   // draft stays visible in the composer and the user is told why.
   if (operatorState.running) {
@@ -6885,6 +6892,7 @@ if (window.ridian && typeof window.ridian.onRunCommand === 'function') {
   window.ridian.onRunCommand((text) => {
     const command = String(text || '').trim();
     if (!command || !OPERATOR.command) return;
+    if (sovereignUI?.active) return;
     if (operatorState.running) {
       // Never silently drop it: leave the text in the composer and say why.
       OPERATOR.command.value = command;
@@ -7804,7 +7812,7 @@ if (OPERATOR.command) {
     // v3.8 barge-in: the first character typed (new command OR answer mode —
     // same composer) yields the floor. Stops the current read only; the
     // next run's voice starts fresh. Not a mute.
-    _opStopSpeaking();
+    if (!sovereignUI?.active) _opStopSpeaking();
     _opUpdateSendEnabled();
   });
 }
@@ -8531,6 +8539,7 @@ async function _railThreadsFill() {
 
 // New chat: abort any in-flight run, clear the thread, fresh composer.
 function _opNewChat() {
+  if (sovereignUI?.busy) return;
   // v6.9.5: nav goes WHERE YOU CLICKED, whatever view is up. Route through
   // the manager so an open Settings/Brief/etc. closes (and the unsaved-
   // settings guard can refuse) BEFORE the chat pane is touched. This was
@@ -9455,6 +9464,7 @@ function _walkCmdHistory(dir) {
 
 if (OPERATOR.command) {
   OPERATOR.command.addEventListener('keydown', (e) => {
+    if (sovereignUI?.active) return;
     // Only walk history when caret is on the first/last line and there's no
     // selection — otherwise arrow keys do their normal text-navigation thing.
     if (e.key === 'ArrowUp' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -9485,6 +9495,7 @@ if (OPERATOR.command) {
 // When a command is actually submitted, push it onto the history.
 if (OPERATOR.form) {
   OPERATOR.form.addEventListener('submit', () => {
+    if (sovereignUI?.active) return;
     if (OPERATOR.command) _pushCmdHistory(OPERATOR.command.value);
     _cmdHistoryIdx = -1;
     _cmdHistoryDraft = '';

@@ -1,7 +1,7 @@
 {
   "name": "ridian-agency-desktop",
   "productName": "Ridian Operator",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "private": true,
   "description": "Ridian Operator — desktop app for the Ridian local backend.",
   "main": "main.js",
@@ -24,6 +24,9 @@
       "preload.js",
       "preload-commandbar.js",
       "hotkey.js",
+      "sovereign.js",
+      "sovereign-fixtures.js",
+      "sovereign-notes.js",
       "renderer/**/*",
       "assets/**/*"
     ],
@@ -47,6 +50,7 @@
       "installerIcon": "assets/sunrise-waves.ico",
       "uninstallerIcon": "assets/sunrise-waves.ico",
       "oneClick": true,
+      "runAfterFinish": false,
       "include": "installer/preferences.nsh",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

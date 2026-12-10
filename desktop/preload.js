@@ -1,8 +1,8 @@
 // Ridian Agency — preload script.
 //
 // The renderer runs with contextIsolation:true and nodeIntegration:false.
-// We expose only a tiny constant the renderer needs (the backend origin) and
-// nothing else. All HTTP calls happen via window.fetch in the renderer.
+// The ordinary Operator uses the backend origin below. The Sovereign bridge
+// exposes named operations without exposing a network client.
 
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -24,4 +24,13 @@ contextBridge.exposeInMainWorld('ridian', {
                                                    String(accelerator || '')),
   // v7.5: a clicked job notification raises the window before opening the run.
   raiseWindow: () => ipcRenderer.send('window:raise'),
+  sovereign: {
+    config: () => ipcRenderer.invoke('sovereign:config'),
+    run: (fixtureId, tier) => ipcRenderer.invoke('sovereign:run', { fixtureId, tier }),
+    runChat: (question, notes) => ipcRenderer.invoke('sovereign:runChat', { question, notes }),
+    dashboard: () => ipcRenderer.invoke('sovereign:dashboard'),
+    preview: fixtureId => ipcRenderer.invoke('sovereign:preview', fixtureId),
+    validateIntent: id => ipcRenderer.invoke('sovereign:validateIntent', id),
+    invalidateIntent: id => ipcRenderer.invoke('sovereign:invalidateIntent', id),
+  },
 });

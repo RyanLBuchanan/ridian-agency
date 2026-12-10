@@ -1,15 +1,25 @@
 // Ridian Agency — Electron main process.
 // Creates a single BrowserWindow that loads renderer/index.html locally.
-// The renderer talks to the existing FastAPI backend at http://127.0.0.1:8000
-// over plain fetch — no IPC needed.
+// The ordinary Operator renderer uses the local FastAPI backend over fetch.
+// Sovereign drafts use a separate IPC bridge to Ollama.
 
-const { app, BrowserWindow, Menu, dialog, shell, session,
+const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, shell, session,
         globalShortcut, ipcMain } = require('electron');
 const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { registerGlobalHotkey, applyHotkey, DEFAULT_ACCELERATOR } = require('./hotkey');
+const { createSovereignRouter } = require('./sovereign');
+const { fixtureCatalog } = require('./sovereign-fixtures');
+const { NOTE_LIMITS } = require('./sovereign-notes');
+
+const sovereignReview = !app.isPackaged && process.env.RIDIAN_SOVEREIGN_REVIEW === '1';
+const sovereignOnly = app.isPackaged || sovereignReview;
+const REVIEW_PARTITION = 'ridian-sovereign-review';
+const rendererPath = path.join(__dirname, 'renderer', 'index.html');
+if (sovereignOnly) app.commandLine.appendSwitch('disable-background-networking');
 
 // v4.4 state-guard: RIDIAN_PORT lets a sandboxed harness run the whole app
 // (supervisor, CSP, renderer origin) on a scratch port so its probes can
@@ -183,7 +193,7 @@ const APPDETAILS_ICON = app.isPackaged
 // the desktop shortcut writes via scripts/Create-Ridian-Agency-Shortcut.ps1
 // — otherwise pinning the running app produces a separate "generic Electron"
 // taskbar entry instead of relaunching through Start-Ridian-Agency.bat.
-if (process.platform === 'win32') {
+if (process.platform === 'win32' && !sovereignReview) {
   app.setAppUserModelId('com.ridiantechnologies.ridianagency');
 }
 
@@ -207,8 +217,14 @@ const LAUNCHER_PATH = path.join(__dirname, '..', 'Start-Ridian-Agency.bat');
 // channel: harnesses set it (per-child env only) and userData — and with
 // it the lock scope — genuinely moves to the scratch profile.
 // ---------------------------------------------------------------------------
-if (process.env.RIDIAN_USERDATA) {
+if (sovereignReview) {
+  app.setPath('userData', fs.mkdtempSync(path.join(app.getPath('temp'), 'ridian-sovereign-')));
+} else if (process.env.RIDIAN_USERDATA) {
   app.setPath('userData', process.env.RIDIAN_USERDATA);
+} else if (sovereignOnly) {
+  // The installed local-only app has its own Chromium profile. The previous
+  // Operator's roaming data is left available for rollback.
+  app.setPath('userData', path.join(app.getPath('appData'), 'Ridian Operator Sovereign'));
 }
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -225,7 +241,7 @@ app.on('second-instance', () => {
 
 function createWindow() {
   const win = new BrowserWindow({
-    title: 'Ridian Agency',
+    title: sovereignReview ? 'Ridian Operator — Sovereign review' : 'Ridian Operator',
     width: 1280,
     height: 860,
     minWidth: 880,
@@ -239,6 +255,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      ...(sovereignOnly ? { partition: REVIEW_PARTITION } : {}),
     },
   });
 
@@ -248,13 +265,13 @@ function createWindow() {
   // app, not Ridian). These AppUserModel window properties tell the taskbar:
   // group under our AUMID, show the sunrise-waves emblem, and relaunch via
   // the .bat that starts backend + app. Set before show.
-  if (process.platform === 'win32' && fs.existsSync(LAUNCHER_PATH)) {
+  if (!sovereignReview && process.platform === 'win32' && (app.isPackaged || fs.existsSync(LAUNCHER_PATH))) {
     win.setAppDetails({
       appId: 'com.ridiantechnologies.ridianagency',   // must match the .lnk + setAppUserModelId
       appIconPath: APPDETAILS_ICON,                    // sunrise-waves.ico (real file, never asar)
       appIconIndex: 0,
-      relaunchCommand: `"${LAUNCHER_PATH}"`,
-      relaunchDisplayName: 'Ridian Agency',
+      relaunchCommand: `"${app.isPackaged ? process.execPath : LAUNCHER_PATH}"`,
+      relaunchDisplayName: 'Ridian Operator',
     });
   }
 
@@ -285,11 +302,12 @@ function createWindow() {
   // Open any external links in the user's default browser rather than a new
   // Electron window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (!sovereignOnly) shell.openExternal(url);
     return { action: 'deny' };
   });
 
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  if (sovereignOnly) win.webContents.on('will-navigate', event => event.preventDefault());
+  win.loadFile(rendererPath);
   mainWindow = win;
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
   return win;
@@ -417,8 +435,8 @@ async function installGlobalHotkey() {
 }
 
 // Tight CSP — local renderer assets only, with one allowed network origin.
-function applyContentSecurityPolicy() {
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+function applyContentSecurityPolicy(appSession) {
+  appSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
         ...details.responseHeaders,
@@ -434,8 +452,8 @@ function applyContentSecurityPolicy() {
             // audiobook player streaming /operations/audio. Without an
             // explicit media-src both fall back to default-src 'self'
             // and audio playback is refused.
-            `media-src 'self' blob: ${BACKEND_ORIGIN}`,
-            `connect-src ${BACKEND_ORIGIN}`,
+            sovereignOnly ? "media-src 'self' blob:" : `media-src 'self' blob: ${BACKEND_ORIGIN}`,
+            sovereignOnly ? "connect-src 'none'" : `connect-src ${BACKEND_ORIGIN}`,
             "base-uri 'self'",
             "form-action 'none'",
             "frame-ancestors 'none'",
@@ -446,18 +464,64 @@ function applyContentSecurityPolicy() {
   });
 }
 
+function wireSovereignIpc() {
+  const router = createSovereignRouter();
+  const url = pathToFileURL(rendererPath).href;
+  const handlers = {
+    config: () => ({ isolated: sovereignOnly, review: sovereignReview, fixtures: fixtureCatalog(), noteLimits: sovereignOnly ? NOTE_LIMITS : null }),
+    run: router.run,
+    runChat: input => sovereignOnly
+      ? router.runChat(input) : { error: 'Local chat is available in the Sovereign window.' },
+    dashboard: router.dashboard,
+    preview: router.preview,
+    validateIntent: router.validateIntent,
+    invalidateIntent: router.invalidateIntent,
+  };
+  for (const [name, handle] of Object.entries(handlers)) {
+    ipcMain.handle(`sovereign:${name}`, (event, value) => {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame?.url !== url
+          || event.senderFrame.parent) {
+        throw new Error('Sovereign routing is available only in the Operator window.');
+      }
+      return handle(value);
+    });
+  }
+}
+
+let operatorTray;
+
+function openOperatorTray() {
+  const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 32, height: 32 });
+  operatorTray = new Tray(icon);
+  operatorTray.setToolTip('Ridian Operator');
+  operatorTray.on('click', raiseMainWindow);
+  operatorTray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Ridian Operator', click: raiseMainWindow },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+}
+
 app.whenReady().then(async () => {
   // v6.7: a lockless (second) instance is already quitting — ready can still
   // fire on some platforms before the quit lands. Do NOTHING here.
   if (!gotTheLock) return;
-  if (!sandboxEnvPreflight()) { app.quit(); return; }
-  applyContentSecurityPolicy();
+  if (!sovereignOnly && !sandboxEnvPreflight()) { app.quit(); return; }
+  const appSession = sovereignOnly ? session.fromPartition(REVIEW_PARTITION) : session.defaultSession;
+  applyContentSecurityPolicy(appSession);
   Menu.setApplicationMenu(null); // hide default File/Edit/View menu chrome
-  const backendOk = await startBackendIfNeeded();  // packaged: hidden uvicorn; dev: no-op
-  if (!backendOk) { app.quit(); return; }          // stranger on the port — refused
+  if (sovereignOnly) {
+    appSession.webRequest.onBeforeRequest({
+      urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'],
+    }, (_details, callback) => callback({ cancel: true }));
+  } else {
+    const backendOk = await startBackendIfNeeded();  // packaged: hidden uvicorn; dev: no-op
+    if (!backendOk) { app.quit(); return; }          // stranger on the port — refused
+    wireCommandBarIpc();
+  }
+  wireSovereignIpc();
   createWindow();
-  wireCommandBarIpc();
-  await installGlobalHotkey();   // dialog + persistent status if unavailable
+  if (sovereignOnly && app.isPackaged && process.platform === 'win32') openOperatorTray();
+  if (!sovereignOnly) await installGlobalHotkey();   // dialog + persistent status if unavailable
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
