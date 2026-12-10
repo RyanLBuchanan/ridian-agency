@@ -155,6 +155,7 @@
             </p>
           </div>
           <div class="workspace-status-pills">
+            <span id="sovereign-review-pill" class="status-pill hidden">Local only</span>
             <div
               id="backend-pill"
               class="status-pill is-unknown"
@@ -233,7 +234,7 @@
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
                     <path d="M12 5v14M5 12h14"/>
                   </svg>
-                  <span>New operation</span>
+                  <span id="rail-new-chat-label">New operation</span>
                 </button>
                 <label class="sr-only" for="rail-search">Search operations</label>
                 <input
@@ -277,6 +278,12 @@
                     <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
                   </svg>
                     <span>Morning brief</span>
+                  </button>
+                  <button id="rail-routing-btn" type="button" class="rail-nav-btn hidden">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                      <path d="M4 19v-5m5 5V9m6 10V5m5 14V2"/>
+                    </svg>
+                    <span>Routing</span>
                   </button>
                 </nav>
                 </div><!-- /rail-top -->
@@ -359,6 +366,11 @@
                 <!-- Composer: the mic lives INSIDE the input, bottom-right —
                      the placement every modern AI composer uses. -->
                 <div class="operator-command-wrap">
+                  <div id="sovereign-notes" class="sovereign-attachments hidden">
+                    <input id="sovereign-notes-files" type="file" multiple accept=".txt,.md,text/plain,text/markdown" hidden>
+                    <ul id="sovereign-sources" aria-label="Attached files"></ul>
+                    <p id="sovereign-file-status" class="sovereign-muted" role="status"></p>
+                  </div>
                   <textarea
                     id="operator-command"
                     name="command"
@@ -458,6 +470,11 @@
                         <span>Run in background</span>
                       </label>
                     </div>
+                    <button id="sovereign-attach-notes" type="button" class="operator-add-btn hidden" title="Attach TXT or Markdown files" aria-label="Attach TXT or Markdown files">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <path d="M12 5v14M5 12h14"/>
+                      </svg>
+                    </button>
                     <div class="operator-field-right">
                       <span id="operator-elapsed" class="operator-elapsed" aria-live="polite"></span>
                       <!-- Standard stop glyph (filled square, matches the mic's
@@ -552,6 +569,11 @@
                    #operator-thread; the current run renders live in
                    #operator-live (always the last block before the composer). -->
               <div id="operator-scroll" class="operator-scroll">
+                <section id="sovereign-draft" class="sovereign-draft hidden" aria-label="Local conversation">
+                  <h2 id="sovereign-draft-title">What can I help with?</h2>
+                  <div id="sovereign-draft-content" role="log" aria-label="Messages"></div>
+                  <p id="sovereign-draft-status" role="status"></p>
+                </section>
                 <!-- v3.5: read-only folder-artifact view. Appears while a
                      Project / sub-folder is selected: every artifact from
                      every run filed under it (a parent rolls up its
@@ -690,6 +712,51 @@
                 </details>
               </div><!-- /operator-scroll -->
               </div><!-- /operator-main -->
+
+              <section id="routing-view" class="settings-view hidden" aria-labelledby="routing-title">
+                <header class="settings-head">
+                  <button id="routing-close" type="button" class="workspace-back-btn" aria-label="Back to Operator" title="Back to Operator">&larr;</button>
+                  <h2 id="routing-title" class="settings-title" tabindex="-1">Routing</h2>
+                </header>
+                <div class="settings-scroll sovereign-routing">
+                  <p class="sovereign-muted">Sovereign requests in this session. Receipts contain routing metadata only.</p>
+                  <p id="routing-status" role="status"></p>
+                  <section aria-labelledby="routing-totals-title">
+                    <h3 id="routing-totals-title">Completed routes</h3>
+                    <div id="routing-totals" class="sovereign-grid"></div>
+                  </section>
+                  <section aria-labelledby="routing-receipts-title">
+                    <h3 id="routing-receipts-title">Local requests</h3>
+                    <div id="routing-receipts"></div>
+                  </section>
+                  <section aria-labelledby="routing-recommendations-title">
+                    <h3 id="routing-recommendations-title">Recommendations</h3>
+                    <div id="routing-recommendations"></div>
+                    <details id="routing-preview" class="sovereign-panel hidden">
+                      <summary>OpenAI API payload preview</summary>
+                      <p class="sovereign-muted">Preview only. A live comparison would require separate approval for this exact input, one request, and a spend limit. No provider usage is measured here.</p>
+                      <button id="routing-check-intent" type="button" class="btn btn-ghost btn-compact" disabled>Validate one-shot review</button>
+                      <p id="routing-intent-status" role="status"></p>
+                      <pre id="routing-preview-payload"></pre>
+                    </details>
+                  </section>
+                  <section aria-labelledby="routing-decisions-title">
+                    <h3 id="routing-decisions-title">Denied decisions</h3>
+                    <div id="routing-decisions"></div>
+                  </section>
+                  <section aria-labelledby="routing-availability-title">
+                    <h3 id="routing-availability-title">Available and suggested routes</h3>
+                    <div id="routing-availability" class="sovereign-grid"></div>
+                  </section>
+                  <details id="routing-examples" class="sovereign-panel">
+                    <summary>Examples</summary>
+                    <p class="sovereign-muted">Evaluate a bundled fictional request.</p>
+                    <div id="routing-example-buttons" class="sovereign-example-buttons"></div>
+                    <p id="routing-example-status" role="status"></p>
+                    <div id="routing-example-result"></div>
+                  </details>
+                </div>
+              </section>
 
               <!-- ============================================================ -->
               <!-- OBLIGATIONS: recurring reminders (v6.8). Due status is     -->
@@ -2156,5 +2223,7 @@
     <!-- v7.5: which Owner Workspace job notices are new (notify once). -->
     <script src="job_notices.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="sovereign-notes.js" defer></script>
+    <script src="sovereign.js" defer></script>
   </body>
 </html>
